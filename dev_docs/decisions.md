@@ -61,3 +61,13 @@
 - 影响：`.governance.json` 记录 `commit_format`，检查器据此要求 `.githooks/commit-msg` 存在且可执行。
 - 推翻条件：真实项目证明某个豁免被滥用，或最小集不足以支撑审查。
 - 验证方式：`test_structured_commit_hook_enforces_required_fields`、`test_structured_commit_exemptions_follow_git_state`、`test_structured_commit_exempts_conflicted_cherry_pick`、`test_checker_requires_scratch_ignore_and_configured_commit_hook`、`test_checker_requires_executable_commit_hook`。
+
+## 已有项目保留自己的入口文件和 hook，检查器验证它们已接入
+
+- 问题：生成器不覆盖已有文件；已有项目自己的 `CLAUDE.md`、`AGENTS.md`、`pre-push` 被跳过后，AI 读不到规则、push 不跑检查，而检查器只看文件存在，结果静默通过。
+- 决定：检查器要求 `CLAUDE.md` 在代码块外导入 `@AGENTS.md`（或两者是同一文件）、`AGENTS.md` 提及 `dev_docs/README.md`、`pre-push` 的非注释行提及 `scripts/check_governance.py`，读不了的 `pre-push` 判失败；生成器跳过这些文件或 `commit-msg` 时打印需手动补的内容。
+- 理由：接入只差一两行，由用户自己加入既有文件，比覆盖或合并文件更安全。
+- 放弃的替代方案：自动向已有文件追加内容，这会修改用户已有的文件；只打印提示不检查，提示会被忽略。
+- 影响：这是文本检查，不解析 shell：间接调用（如 `make governance`）会被判失败，需直接写出检查器路径；提前 `exit 0`、行尾注释或 `|| true` 骗得过它。`commit-msg` 的内容无法可靠判定，只靠生成时的提示。
+- 推翻条件：真实项目普遍通过 hook 管理工具间接调用检查器。
+- 验证方式：`test_checker_requires_entry_files_and_pre_push_to_be_wired`、`test_wiring_check_accepts_legitimate_entry_file_forms`、`test_checker_reports_unreadable_pre_push`、`test_generation_explains_how_to_wire_skipped_entry_files_and_hooks`、`test_generation_does_not_ask_to_wire_claude_symlinked_to_agents`。

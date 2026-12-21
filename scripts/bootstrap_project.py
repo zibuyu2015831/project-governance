@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -34,6 +35,15 @@ COMMIT_SECTION = """
 
 提交信息必须包含非空的 `WHAT:`、`WHY:`、`VERIFY:` 行，由 `.githooks/commit-msg` 检查；合并、撤销或 cherry-pick 过程中的提交，以及 `fixup!`、`squash!` 提交豁免（它们的提交信息由 git 生成或沿用原提交）。本地 hook 拦不住托管平台网页合并时生成的提交信息，需要强制时在 CI 中复核。
 """
+
+
+# Existing files the generator skips but the governance layer depends on.
+WIRING_NOTES = {
+    "CLAUDE.md": "CLAUDE.md: add a line `@AGENTS.md` (Claude Code reads only CLAUDE.md)",
+    "AGENTS.md": "AGENTS.md: add the working rules from the template and a link to dev_docs/README.md",
+    ".githooks/pre-push": ".githooks/pre-push: add a line `python3 scripts/check_governance.py .`",
+    ".githooks/commit-msg": ".githooks/commit-msg: add the WHAT:/WHY:/VERIFY: check (the governance checker cannot verify it)",
+}
 
 
 def list_text(value: object) -> str:
@@ -208,6 +218,16 @@ def main() -> int:
         print("skipped (already exists):")
         for path in skipped:
             print(f"  {path}")
+    claude, agents = target / "CLAUDE.md", target / "AGENTS.md"
+    claude_is_agents = claude.is_file() and agents.is_file() and os.path.samefile(claude, agents)
+    notes = [
+        note for relative, note in WIRING_NOTES.items()
+        if str(target / relative) in skipped and not (relative == "CLAUDE.md" and claude_is_agents)
+    ]
+    if notes:
+        print("wire these existing files in by hand (the governance layer is inert until you do):")
+        for note in notes:
+            print(f"  - {note}")
     return 0
 
 

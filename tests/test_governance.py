@@ -625,6 +625,87 @@ class GovernanceTests(unittest.TestCase):
             self.assertIn("cannot read brief", result.stderr)
             self.assertFalse(target.exists())
 
+    def test_checker_requires_entry_files_and_pre_push_to_be_wired(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            (target / "CLAUDE.md").write_text("# My notes\nSee AGENTS.md for rules.\n", encoding="utf-8")
+            (target / "AGENTS.md").write_text("# Agents\nuse pnpm\n", encoding="utf-8")
+            (target / ".githooks/pre-push").write_text("#!/bin/sh\n# scripts/check_governance.py\nnpm test\n", encoding="utf-8")
+            checked = self.run_check(target)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertIn("CLAUDE.md does not import AGENTS.md", checked.stderr)
+            self.assertIn("AGENTS.md does not link dev_docs/README.md", checked.stderr)
+            self.assertIn(".githooks/pre-push does not mention scripts/check_governance.py", checked.stderr)
+            (target / "CLAUDE.md").write_text("# My notes\n@AGENTS.md\n", encoding="utf-8")
+            (target / "AGENTS.md").write_text("# Agents\nRead dev_docs/README.md first.\n", encoding="utf-8")
+            (target / ".githooks/pre-push").write_text("#!/bin/sh\nnpm test\npython3 scripts/check_governance.py .\n", encoding="utf-8")
+            checked = self.run_check(target)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_generation_explains_how_to_wire_skipped_entry_files_and_hooks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "project"
+            (target / ".githooks").mkdir(parents=True)
+            for relative in ("CLAUDE.md", "AGENTS.md", ".githooks/pre-push", ".githooks/commit-msg"):
+                (target / relative).write_text("mine\n", encoding="utf-8")
+            source = Path(directory) / "brief.json"
+            brief(source, commit_format="structured")
+            generated = subprocess.run(["python3", str(BOOTSTRAP), str(target), "--brief", str(source), "--confirmed"], text=True, capture_output=True)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            notes = generated.stdout.split("wire these existing files in by hand", 1)[1]
+            for relative in ("CLAUDE.md", "AGENTS.md", ".githooks/pre-push", ".githooks/commit-msg"):
+                self.assertIn(f"  - {relative}: ", notes)
+            self.assertNotIn("wire these", subprocess.run(["python3", str(BOOTSTRAP), str(Path(directory) / "fresh"), "--brief", str(source), "--confirmed"], text=True, capture_output=True).stdout)
+
+    def test_wiring_check_accepts_legitimate_entry_file_forms(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            (target / "AGENTS.md").write_text("# Read dev_docs/README.md first\n", encoding="utf-8")
+            for content in ("\ufeff@AGENTS.md\n", "@./AGENTS.md\n"):
+                (target / "CLAUDE.md").write_text(content, encoding="utf-8")
+                checked = self.run_check(target)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+            (target / "CLAUDE.md").unlink()
+            (target / "CLAUDE.md").symlink_to("AGENTS.md")
+            checked = self.run_check(target)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            (target / "CLAUDE.md").unlink()
+            (target / "CLAUDE.md").write_text("# Read dev_docs/README.md first\n", encoding="utf-8")
+            (target / "AGENTS.md").unlink()
+            (target / "AGENTS.md").symlink_to("CLAUDE.md")
+            checked = self.run_check(target)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            (target / "AGENTS.md").unlink()
+            (target / "AGENTS.md").write_text("```\nsee dev_docs/README.md\n```\n", encoding="utf-8")
+            for content in ("```\n@AGENTS.md\n```\n", "~~~\n@AGENTS.md\n~~~\n", "```md\n```python\n@AGENTS.md\n```\n"):
+                (target / "CLAUDE.md").write_text(content, encoding="utf-8")
+                self.assertIn("CLAUDE.md does not import AGENTS.md", self.run_check(target).stderr, content)
+            for content in ("````\n```\n````\n@AGENTS.md\n", "    ```\n@AGENTS.md\n"):
+                (target / "CLAUDE.md").write_text(content, encoding="utf-8")
+                checked = self.run_check(target)
+                self.assertEqual(checked.returncode, 0, content + checked.stderr)
+
+    def test_checker_reports_unreadable_pre_push(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            (target / ".githooks/pre-push").write_bytes(b"#!/bin/sh\n# caf\xe9\nnpm test\n")
+            checked = self.run_check(target)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertIn("cannot read: .githooks/pre-push", checked.stderr)
+
+    def test_generation_does_not_ask_to_wire_claude_symlinked_to_agents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "project"
+            target.mkdir()
+            (target / "CLAUDE.md").write_text("mine\n", encoding="utf-8")
+            (target / "AGENTS.md").symlink_to("CLAUDE.md")
+            source = Path(directory) / "brief.json"
+            brief(source)
+            generated = subprocess.run(["python3", str(BOOTSTRAP), str(target), "--brief", str(source), "--confirmed"], text=True, capture_output=True)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            self.assertNotIn("  - CLAUDE.md: ", generated.stdout)
+            self.assertIn("  - AGENTS.md: ", generated.stdout)
+
     def test_repository_hooks_match_generator(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         try:

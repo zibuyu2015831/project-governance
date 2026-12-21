@@ -35,6 +35,10 @@ python3 <plugin-root>/scripts/bootstrap_project.py <target> --brief <target>/.sc
 
 The generator is intentionally conservative: it creates missing files, never overwrites existing files, and does not create GitHub resources or change git configuration. On day one it creates only the baseline documents; `future-constraints.md` appears only when the brief lists future constraints, and the other on-demand documents are listed in the routing table of `dev_docs/README.md` and created when their first confirmed entry exists. Report every created path and any skipped path.
 
+## Existing repositories
+
+The generator skips files that already exist. When it skips `CLAUDE.md`, `AGENTS.md`, `.githooks/pre-push` or `.githooks/commit-msg`, it prints how to wire each one in; until that is done the governance layer is inert, and the checker fails on the first three. Show the user the exact text to add and let them confirm the edit; never overwrite their file. If the repository already uses another hook manager or `.git/hooks/`, run the checker from it instead of setting `core.hooksPath`: setting it makes git ignore those hooks, and leaving it unset means git never runs `.githooks/`. Checker failures caused by existing structure (for example `plans/done/` or an oversized `dev_docs/`) are for the user to resolve: propose which content to distil into the routed documents and which to delete, and do not delete anything without confirmation.
+
 ## Follow-up
 
 Run the governance check after generation. In a git repository, tell the user to run `git config core.hooksPath .githooks` once; until then git runs none of the generated hooks. For a new feature, create a plan in `plans/` and delete it as part of closure. Use `governance-review` before implementation when the change affects a durable rule, privacy, deletion semantics, or an external workflow.

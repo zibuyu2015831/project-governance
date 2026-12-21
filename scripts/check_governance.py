@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -37,6 +38,24 @@ def line_counts(paths: list[Path], root: Path, problems: list[str]) -> dict[Path
             problems.append(f"cannot read: {path.relative_to(root)} ({exc.strerror})")
             counts[path] = 0
     return counts
+
+
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+
+
+def outside_code_fences(lines: list[str]) -> list[str]:
+    kept: list[str] = []
+    fence = ""
+    for line in lines:
+        match = FENCE.match(line)
+        if not fence:
+            if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+                fence = match.group(1)
+            else:
+                kept.append(line)
+        elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
+            fence = ""
+    return kept
 
 
 def parse_caps(caps: object) -> dict[str, int]:
@@ -78,6 +97,30 @@ def check(root: Path) -> list[str]:
             problems.append(f"missing required file: {relative}")
         elif not os.access(root / relative, os.X_OK):
             problems.append(f"not executable: {relative} (git skips it)")
+    # An existing repository keeps its own entry files and hooks, so check they are wired in, not just present.
+    wiring = (
+        ("CLAUDE.md", r"(?:^|\s)@(?:\./)?AGENTS\.md(?:\s|$)", "CLAUDE.md does not import AGENTS.md (add a line `@AGENTS.md`; Claude Code reads only CLAUDE.md)"),
+        ("AGENTS.md", r"dev_docs/README\.md", "AGENTS.md does not link dev_docs/README.md (agents never reach the constraints)"),
+        (".githooks/pre-push", r"scripts/check_governance\.py", ".githooks/pre-push does not mention scripts/check_governance.py"),
+    )
+    same_entry = all((root / name).is_file() for name in ENTRY_FILES) and os.path.samefile(root / "CLAUDE.md", root / "AGENTS.md")
+    for relative, pattern, message in wiring:
+        path = root / relative
+        if not path.is_file() or (relative == "CLAUDE.md" and same_entry):
+            continue  # missing files are reported above; a CLAUDE.md that is AGENTS.md needs no import
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            if relative.startswith(".githooks/"):  # entry files are reported by line_counts
+                problems.append(f"cannot read: {relative}")
+            continue
+        lines = text.splitlines()
+        if relative.startswith(".githooks/"):
+            lines = [line for line in lines if not line.lstrip().startswith("#")]
+        elif relative == "CLAUDE.md":
+            lines = outside_code_fences(lines)  # Claude Code does not evaluate imports inside them
+        if not re.search(pattern, "\n".join(lines), re.MULTILINE):
+            problems.append(message)
     scratch_ignore = root / ".scratch/.gitignore"
     if scratch_ignore.is_file():
         try:
