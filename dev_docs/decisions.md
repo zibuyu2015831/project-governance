@@ -40,7 +40,7 @@
 - 放弃的替代方案：按项目复杂度分档生成；第一天的复杂度只能靠猜，且档位没有真实用户。
 - 影响：新增一类文档时，在模板路由表加一行，而不是加一个空模板。
 - 推翻条件：第二个真实项目同时需要两项以上按需能力时，考虑把它们打包成一个档位。
-- 验证方式：`test_generates_only_the_baseline_on_day_one` 和 `test_routing_table_covers_on_demand_documents`。
+- 验证方式：`test_generates_only_the_baseline_on_day_one`、`test_routing_table_covers_on_demand_documents` 和 `test_checker_requires_plans_and_executable_pre_push`。
 
 ## 本地草稿目录 `.scratch/` 自带忽略规则
 

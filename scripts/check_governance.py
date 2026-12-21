@@ -72,12 +72,12 @@ def check(root: Path) -> list[str]:
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         problems.append(f"invalid .governance.json: {exc}")
         return problems
-    commit_hook = root / ".githooks/commit-msg"
-    if config["commit_format"] == "structured":
-        if not commit_hook.is_file():
-            problems.append("missing required file: .githooks/commit-msg")
-        elif not os.access(commit_hook, os.X_OK):
-            problems.append("not executable: .githooks/commit-msg (git skips it)")
+    hooks = [".githooks/pre-push"] + ([".githooks/commit-msg"] if config["commit_format"] == "structured" else [])
+    for relative in hooks:
+        if not (root / relative).is_file():
+            problems.append(f"missing required file: {relative}")
+        elif not os.access(root / relative, os.X_OK):
+            problems.append(f"not executable: {relative} (git skips it)")
     scratch_ignore = root / ".scratch/.gitignore"
     if scratch_ignore.is_file():
         try:
@@ -89,6 +89,8 @@ def check(root: Path) -> list[str]:
 
     dev_docs = root / "dev_docs"
     plans = root / "plans"
+    if not plans.is_dir():
+        problems.append("missing required directory: plans")
     reference = dev_docs / "reference"
     for area in (dev_docs, plans):
         for path in sorted([area, *area.rglob("*")]):
@@ -105,7 +107,12 @@ def check(root: Path) -> list[str]:
     if entry_lines > caps["entry_lines"]:
         problems.append(f"default context entry {entry_lines} lines exceeds {caps['entry_lines']}")
 
-    constraint_files = sorted(p for p in dev_docs.rglob("*") if p.is_file() and p.relative_to(dev_docs).parts[0] != "reference")
+    # Hidden non-Markdown files (.DS_Store, editor swap files) are tool clutter, not constraints.
+    constraint_files = sorted(
+        p for p in dev_docs.rglob("*")
+        if p.is_file() and p.relative_to(dev_docs).parts[0] != "reference"
+        and not (p.name.startswith(".") and p.suffix != ".md")
+    )
     if len(constraint_files) > caps["constraint_files"]:
         problems.append(f"constraint file count {len(constraint_files)} exceeds {caps['constraint_files']}")
     product_files = [p for p in constraint_files if p.relative_to(dev_docs).parts[0] == "product"]

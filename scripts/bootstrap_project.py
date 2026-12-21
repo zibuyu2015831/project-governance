@@ -82,6 +82,10 @@ def build_context(brief: dict) -> dict[str, str]:
             if not item.strip():
                 raise ValueError(f"{key} items must not be blank")
             single_line(key, item)
+    # Every project has users, so an empty list can only mean unknown.
+    if not brief["users"]:
+        unresolved.append("用户")
+        context["users"] = "待确认"
     context["unresolved"] = list_text(unresolved) if unresolved else "- （无）"
     if brief["commit_format"] not in COMMIT_FORMATS:
         raise ValueError("commit_format must be one of: " + ", ".join(COMMIT_FORMATS))
@@ -150,7 +154,7 @@ def main() -> int:
         raise SystemExit("refusing to generate constraints without --confirmed")
     try:
         brief = json.loads(args.brief.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SystemExit(f"cannot read brief: {exc}") from exc
     if not isinstance(brief, dict):
         raise SystemExit("invalid brief: must be a JSON object")

@@ -37,6 +37,6 @@ The generator is intentionally conservative: it creates missing files, never ove
 
 ## Follow-up
 
-Run the governance check after generation. For a new feature, create a plan in `plans/` and delete it as part of closure. Use `governance-review` before implementation when the change affects a durable rule, privacy, deletion semantics, or an external workflow.
+Run the governance check after generation. In a git repository, tell the user to run `git config core.hooksPath .githooks` once; until then git runs none of the generated hooks. For a new feature, create a plan in `plans/` and delete it as part of closure. Use `governance-review` before implementation when the change affects a durable rule, privacy, deletion semantics, or an external workflow.
 
 Read `references/brief-schema.md` before writing the JSON brief.

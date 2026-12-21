@@ -2,6 +2,7 @@ import ast
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -578,6 +579,60 @@ class GovernanceTests(unittest.TestCase):
                     continue
                 for name in names:
                     self.assertIn(name.split(".")[0], allowed, f"{script.name} imports {name}")
+
+    def test_checker_ignores_hidden_tool_files_but_caps_hidden_markdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            (target / "dev_docs/.DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1\x00\xff\xfe")
+            (target / "dev_docs/product/.non-goals.md.swp").write_bytes(b"\xff" + b"x\n" * 1000)
+            checked = self.run_check(target)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            (target / "dev_docs/.hidden").mkdir()
+            (target / "dev_docs/.hidden/rules.md").write_text("x\n" * 1000, encoding="utf-8")
+            (target / "dev_docs/.pitfalls.md").write_text("x\n" * 1000, encoding="utf-8")
+            checked = self.run_check(target)
+            self.assertIn("file dev_docs/.hidden/rules.md exceeds", checked.stderr)
+            self.assertIn("file dev_docs/.pitfalls.md exceeds", checked.stderr)
+
+    def test_checker_requires_plans_and_executable_pre_push(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            (target / "plans/.gitkeep").unlink()
+            (target / "plans").rmdir()
+            (target / ".githooks/pre-push").chmod(0o644)
+            checked = self.run_check(target)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertIn("missing required directory: plans", checked.stderr)
+            self.assertIn("not executable: .githooks/pre-push", checked.stderr)
+            (target / ".githooks/pre-push").unlink()
+            self.assertIn("missing required file: .githooks/pre-push", self.run_check(target).stderr)
+
+    def test_empty_users_are_listed_as_unresolved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory, users=[])
+            product_brief = (target / "dev_docs/product/brief.md").read_text(encoding="utf-8")
+            self.assertIn("- 用户", product_brief.split("## 待确认", 1)[1])
+            self.assertNotIn("暂无", product_brief.split("## 待确认", 1)[0])
+
+    def test_generation_rejects_non_utf8_brief_without_traceback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "project"
+            source = Path(directory) / "brief.json"
+            source.write_bytes(b'{"project_name": "\xff"}')
+            result = subprocess.run(["python3", str(BOOTSTRAP), str(target), "--brief", str(source), "--confirmed"], text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("cannot read brief", result.stderr)
+            self.assertFalse(target.exists())
+
+    def test_repository_hooks_match_generator(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import bootstrap_project
+        finally:
+            sys.path.pop(0)
+        self.assertEqual((ROOT / ".githooks/pre-push").read_text(encoding="utf-8"), bootstrap_project.hook_text())
+        self.assertEqual((ROOT / ".githooks/commit-msg").read_text(encoding="utf-8"), bootstrap_project.commit_hook_text())
 
 
 if __name__ == "__main__":
