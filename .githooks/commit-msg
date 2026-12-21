@@ -1,0 +1,21 @@
+#!/bin/sh
+# Require structured commit fields; see dev_docs/README.md.
+set -eu
+message=$1
+git_dir=$(git rev-parse --git-dir 2>/dev/null || echo .git)
+if [ -f "$git_dir/MERGE_HEAD" ] || [ -f "$git_dir/REVERT_HEAD" ] || [ -f "$git_dir/CHERRY_PICK_HEAD" ]; then
+  exit 0
+fi
+case $(head -n 1 "$message") in
+  "fixup! "*|"squash! "*) exit 0 ;;
+esac
+# git discards everything below the scissors line written by `git commit -v`.
+body=$(sed '/^# -\{24\} >8 -\{24\}$/,$d' "$message")
+missing=
+for field in WHAT WHY VERIFY; do
+  printf '%s\n' "$body" | grep -q "^$field:[[:space:]]*[^[:space:]]" || missing="$missing $field"
+done
+if [ -n "$missing" ]; then
+  echo "commit message is missing non-empty field(s):$missing (see dev_docs/README.md)" >&2
+  exit 1
+fi

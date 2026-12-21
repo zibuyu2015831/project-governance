@@ -14,8 +14,9 @@ The discovery skill writes a JSON object with these fields:
   "platform": "platform or unknown",
   "language": "language or unknown",
   "repository_host": "github | gitlab | local | unknown",
-  "machine_checks": ["documentation limits", "active plan count"],
+  "machine_checks": ["npm test"],
   "human_decisions": ["product scope"],
+  "commit_format": "none | structured",
   "caps": {
     "product_lines": 850,
     "engineering_lines": 1100,
@@ -27,4 +28,4 @@ The discovery skill writes a JSON object with these fields:
 }
 ```
 
-Unknown values must remain `unknown` or an empty list; the generator renders unknown text fields as “待确认” and lists them under the brief's unresolved section instead of presenting them as confirmed. `future_constraints` records only future goals that already constrain the current design, not a roadmap. `entry_lines` caps the combined length of `AGENTS.md` and `CLAUDE.md`, the default context. Text fields must be strings, list fields arrays of strings, and every cap a positive integer. The generator validates all of this before writing anything, and refuses a missing confirmation flag.
+Unknown text values must remain `unknown` and unknown lists empty; the generator renders unknown text fields as “待确认” and lists them under the brief's unresolved section instead of presenting them as confirmed. `commit_format` and `caps` have no unknown value: ask until the user chooses. `machine_checks` lists project-specific commands; the governance checker itself is already wired in. `future_constraints` records only future goals that already constrain the current design, not a roadmap. `commit_format` is `structured` only when the user opted into structured commit messages; it adds a `commit-msg` hook and a section in `dev_docs/README.md`. `entry_lines` caps the combined length of `AGENTS.md` and `CLAUDE.md`, the default context. Text fields must be single-line strings, list fields arrays of non-blank single-line strings, and every cap a positive integer. The generator validates all of this before writing anything, and refuses a missing confirmation flag.

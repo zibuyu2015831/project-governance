@@ -17,9 +17,9 @@ Ask one focused question at a time. Resolve, in order:
 4. known future goals that already constrain the current design (for example multiple providers, offline use, or API compatibility), recorded as constraints rather than a roadmap;
 5. platform, language, repository host, and whether code already exists (existing code shapes what to read first; it is not a brief field);
 6. which rules must be machine-checked and which remain human decisions;
-7. document caps and optional governance modules.
+7. document caps and the optional structured-commit module (`commit_format`: `none` or `structured`); it is an external workflow, so ask instead of defaulting, and explain that `structured` adds a `commit-msg` hook requiring `WHAT:`, `WHY:` and `VERIFY:` lines.
 
-Record answers in a draft JSON brief under the target project's `.scratch/governance/brief.json`. Mark unknowns explicitly; do not convert an inference into a rule.
+Record answers in a draft JSON brief under the target project's `.scratch/governance/brief.json`. Before writing it, create `.scratch/.gitignore` containing `*` and `!.gitignore` (that file is committed, so every clone ignores the rest of `.scratch/`), so drafts and local research are never committed, even when the repository already has its own `.gitignore`. Every value must be a single line. Mark unknowns explicitly; do not convert an inference into a rule.
 
 ## Confirmation gate
 
@@ -33,7 +33,7 @@ After confirmation, run:
 python3 <plugin-root>/scripts/bootstrap_project.py <target> --brief <target>/.scratch/governance/brief.json --confirmed
 ```
 
-The generator is intentionally conservative: it creates missing files, never overwrites existing files, and does not create GitHub resources or change git configuration. Report every created path and any skipped path.
+The generator is intentionally conservative: it creates missing files, never overwrites existing files, and does not create GitHub resources or change git configuration. On day one it creates only the baseline documents; `future-constraints.md` appears only when the brief lists future constraints, and the other on-demand documents are listed in the routing table of `dev_docs/README.md` and created when their first confirmed entry exists. Report every created path and any skipped path.
 
 ## Follow-up
 

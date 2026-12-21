@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "caps": {
+    "product_lines": 850,
+    "engineering_lines": 1100,
+    "file_lines": 400,
+    "constraint_files": 12,
+    "active_plans": 3,
+    "entry_lines": 150
+  },
+  "commit_format": "structured"
+}

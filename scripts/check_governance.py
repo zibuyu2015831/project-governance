@@ -14,17 +14,15 @@ REQUIRED = (
     "AGENTS.md",
     "CLAUDE.md",
     "dev_docs/README.md",
-    "dev_docs/code-map.md",
     "dev_docs/decisions.md",
-    "dev_docs/pitfalls.md",
     "dev_docs/product/brief.md",
-    "dev_docs/product/future-constraints.md",
     "dev_docs/product/non-goals.md",
-    "dev_docs/product/vision.md",
     ".governance.json",
+    ".scratch/.gitignore",
 )
 CAP_KEYS = ("product_lines", "engineering_lines", "file_lines", "constraint_files", "active_plans", "entry_lines")
 ENTRY_FILES = ("AGENTS.md", "CLAUDE.md")
+COMMIT_FORMATS = ("none", "structured")
 
 
 def line_counts(paths: list[Path], root: Path, problems: list[str]) -> dict[Path, int]:
@@ -66,9 +64,28 @@ def check(root: Path) -> list[str]:
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
         caps = parse_caps(config["caps"])
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        if config["commit_format"] not in COMMIT_FORMATS:
+            raise ValueError("commit_format must be one of: " + ", ".join(COMMIT_FORMATS))
+    except KeyError as exc:
+        problems.append(f"invalid .governance.json: missing key {exc}")
+        return problems
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         problems.append(f"invalid .governance.json: {exc}")
         return problems
+    commit_hook = root / ".githooks/commit-msg"
+    if config["commit_format"] == "structured":
+        if not commit_hook.is_file():
+            problems.append("missing required file: .githooks/commit-msg")
+        elif not os.access(commit_hook, os.X_OK):
+            problems.append("not executable: .githooks/commit-msg (git skips it)")
+    scratch_ignore = root / ".scratch/.gitignore"
+    if scratch_ignore.is_file():
+        try:
+            rules = set(scratch_ignore.read_text(encoding="utf-8").splitlines())
+        except (OSError, UnicodeDecodeError):
+            rules = set()
+        if not {"*", "!.gitignore"} <= rules:
+            problems.append(".scratch/.gitignore must contain the lines `*` and `!.gitignore`")
 
     dev_docs = root / "dev_docs"
     plans = root / "plans"

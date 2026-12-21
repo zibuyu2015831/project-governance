@@ -4,17 +4,20 @@
 
 ## 文档路由
 
-| 内容 | 归处 |
-|---|---|
-| 项目定位、问题、用户、技术前提 | `product/brief.md` |
-| 已确认的产品机制和第一版范围 | `product/vision.md` |
-| 明确不做的事 | `product/non-goals.md` |
-| 影响当前设计的未来目标 | `product/future-constraints.md` |
-| 不可逆决策及推翻条件 | `decisions.md` |
-| 会再踩且尚未被更强形式拦住的坑 | `pitfalls.md` |
-| 代码导航和阅读入口 | `code-map.md` |
-| 实现前方案 | 根目录 `plans/`，完成后删除 |
-| 一次改动的权衡和验证 | PR 描述或 commit message |
+标“按需”的文件在第一条确认内容出现时才创建，不预先建空文件。
+
+| 内容 | 归处 | 写法 |
+|---|---|---|
+| 项目定位、问题、用户、技术前提 | `product/brief.md` | |
+| 明确不做的事 | `product/non-goals.md` | 见文件内说明 |
+| 影响当前设计的未来目标 | `product/future-constraints.md`（按需） | 每条写未来目标和对当前设计的要求；不再约束当前设计时删除；不写路线图 |
+| brief 之外已确认的产品机制和版本范围 | `product/vision.md`（按需） | 不重复 `brief.md` |
+| 不可逆决策 | `decisions.md` | 见文件内说明 |
+| 已发生、会再发生、尚未被测试或门禁拦住的坑 | `pitfalls.md`（按需） | 作用域、触发条件、临时规避方式、退场条件 |
+| 做某类任务先读哪里、如何验证 | `code-map.md`（按需） | 只写入口和验证命令，不复制代码结构 |
+| 实现前方案 | 根目录 `plans/` | 见维护规则 |
+| 一次改动的权衡和验证 | PR 描述或 commit message | |
+| 维护者本地研究和草稿 | 根目录 `.scratch/`（自带忽略，不提交） | 有长期价值的内容提炼到上面的归处 |
 
 ## 维护规则
 
@@ -25,14 +28,14 @@
 
 ## 执行方式
 
-由测试、检查器或门禁执行的规则：
+可机器判定的检查（结束实现前运行；已接入 hook 或 CI 的会自动执行）：
 
 {{machine_checks}}
 
 保留为人工决策、需要用户确认的事项：
 
 {{human_decisions}}
-
+{{commit_section}}
 ## 默认上限
 
 这些值由项目根目录的 `.governance.json` 保存，来自生成时确认的 brief；修改需要用户确认。`reference/` 若启用，不计入上限。

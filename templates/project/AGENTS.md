@@ -4,13 +4,13 @@
 
 ## 工作规则
 
-- `dev_docs/` 保存长期约束、产品事实和不可逆决策；`plans/` 只保存实现前方案，完成后删除。
-- 新增能力前先读 [`dev_docs/product/non-goals.md`](dev_docs/product/non-goals.md) 和 [`dev_docs/product/future-constraints.md`](dev_docs/product/future-constraints.md)。
+- `dev_docs/` 保存长期约束、产品事实和不可逆决策；`plans/` 只保存实现前方案。
+- 新增能力前先读 [`dev_docs/product/non-goals.md`](dev_docs/product/non-goals.md)，以及存在时的 `dev_docs/product/future-constraints.md`。
 - 方案中的事实先回到代码、文档或命令核验，再请求用户确认；未确认的内容是提案，不是约束。
 - 能机械判定的规则必须有测试或检查；检查输入缺失时失败，不静默跳过。
 - 发现规则与现实冲突时，指出冲突和证据；不要默默执行或默默放宽。
 - 结束实现前运行 `python3 scripts/check_governance.py .`（若项目已有脚本，使用项目约定的等价命令）。
-- 首次启用本项目的 git 门禁时运行 `git config core.hooksPath .githooks`；门禁逻辑仍应在 CI 中复核。
+- 首次启用本项目的 git 门禁时运行 `git config core.hooksPath .githooks`；`pre-push` 检查的是本地工作区而不是待推送的提交，需要强制时在 CI 中复核。
 
 ## 结案前反查
 

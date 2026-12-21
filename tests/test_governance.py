@@ -1,4 +1,6 @@
+import ast
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -25,6 +27,7 @@ def brief(path: Path, **overrides) -> None:
         "repository_host": "HOST-MARK",
         "machine_checks": ["MACHINE-MARK"],
         "human_decisions": ["HUMAN-MARK"],
+        "commit_format": "none",
         "caps": CAPS,
     }
     data.update(overrides)
@@ -54,6 +57,153 @@ class GovernanceTests(unittest.TestCase):
             self.assertTrue((target / ".githooks/pre-push").stat().st_mode & 0o111)
             hook = subprocess.run(["sh", str(target / ".githooks/pre-push")], cwd=ROOT, text=True, capture_output=True)
             self.assertEqual(hook.returncode, 0, hook.stderr)
+
+    def test_generates_only_the_baseline_on_day_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            generated = sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file())
+            self.assertEqual(generated, sorted([
+                ".githooks/pre-push",
+                ".governance.json",
+                ".scratch/.gitignore",
+                "AGENTS.md",
+                "CLAUDE.md",
+                "dev_docs/README.md",
+                "dev_docs/decisions.md",
+                "dev_docs/product/brief.md",
+                "dev_docs/product/future-constraints.md",
+                "dev_docs/product/non-goals.md",
+                "plans/.gitkeep",
+                "scripts/check_governance.py",
+            ]))
+
+    def test_future_constraints_file_only_when_confirmed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory, future_constraints=[])
+            self.assertFalse((target / "dev_docs/product/future-constraints.md").exists())
+            self.assertIn("product/future-constraints.md", (target / "dev_docs/README.md").read_text(encoding="utf-8"))
+            checked = self.run_check(target)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_generated_links_resolve(self):
+        for future in ([], ["FUTURE-MARK"]):
+            with self.subTest(future=future), tempfile.TemporaryDirectory() as directory:
+                target = self.bootstrap(directory, future_constraints=future)
+                for page in target.rglob("*.md"):
+                    for link in re.findall(r"\]\(([^)#]+)\)", page.read_text(encoding="utf-8")):
+                        self.assertTrue((page.parent / link).exists(), f"{page.relative_to(target)} -> {link}")
+
+    def test_routing_table_covers_on_demand_documents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            readme = (self.bootstrap(directory) / "dev_docs/README.md").read_text(encoding="utf-8")
+            for route in ("product/vision.md", "pitfalls.md", "code-map.md", ".scratch/"):
+                self.assertIn(route, readme)
+
+    def test_on_demand_documents_are_capped_when_present(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            (target / "dev_docs/pitfalls.md").write_text("x\n" * 500, encoding="utf-8")
+            checked = self.run_check(target)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertIn("file dev_docs/pitfalls.md exceeds", checked.stderr)
+
+    def test_scratch_is_ignored_in_existing_repository(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "project"
+            subprocess.run(["git", "init", "-q", str(target)], check=True)
+            (target / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+            self.bootstrap(directory)
+            draft = target / ".scratch" / "governance" / "brief.json"
+            draft.parent.mkdir(parents=True)
+            draft.write_text("{}", encoding="utf-8")
+            status = subprocess.run(["git", "-C", str(target), "status", "--porcelain", "--untracked-files=all"], text=True, capture_output=True, check=True)
+            self.assertNotIn(".scratch/governance", status.stdout)
+            self.assertIn("?? .scratch/.gitignore", status.stdout)
+            self.assertEqual((target / ".gitignore").read_text(encoding="utf-8"), "node_modules/\n")
+
+    def run_commit_hook(self, target: Path, message: str) -> subprocess.CompletedProcess:
+        message_file = target / ".scratch" / "COMMIT_MSG"
+        message_file.write_text(message, encoding="utf-8")
+        return subprocess.run(["sh", str(target / ".githooks/commit-msg"), str(message_file)], cwd=target, text=True, capture_output=True)
+
+    def test_structured_commit_module_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            self.assertFalse((target / ".githooks/commit-msg").exists())
+            self.assertNotIn("WHAT:", (target / "dev_docs/README.md").read_text(encoding="utf-8"))
+
+    def test_structured_commit_hook_enforces_required_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory, commit_format="structured")
+            hook = target / ".githooks/commit-msg"
+            self.assertTrue(hook.stat().st_mode & 0o111)
+            readme = (target / "dev_docs/README.md").read_text(encoding="utf-8")
+            self.assertIn("WHAT:", readme)
+            self.assertIn("CI", readme)
+            complete = "feat: add export\n\nWHAT: add csv export\nWHY: users asked\nVERIFY: export tests pass\n"
+            self.assertEqual(self.run_commit_hook(target, complete).returncode, 0)
+            missing = self.run_commit_hook(target, "feat: add export\n\nWHAT: add csv export\nWHY: users asked\n")
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("VERIFY", missing.stderr)
+            empty = self.run_commit_hook(target, "fix: x\n\nWHAT:\nWHY: y\nVERIFY: z\n")
+            self.assertNotEqual(empty.returncode, 0)
+            self.assertIn("WHAT", empty.stderr)
+            commented = self.run_commit_hook(target, "fix: x\n\n# WHAT: a\n# WHY: b\n# VERIFY: c\n")
+            self.assertNotEqual(commented.returncode, 0)
+            for exempt in ("fixup! feat: add export\n", "squash! feat: add export\n"):
+                self.assertEqual(self.run_commit_hook(target, exempt).returncode, 0, exempt)
+            for not_exempt in ("amend! feat: add export\n\nrewritten body\n", "Merge stuff: no fields\n", "Revert something\n"):
+                self.assertNotEqual(self.run_commit_hook(target, not_exempt).returncode, 0, not_exempt)
+            scissors = "feat: x\n# ------------------------ >8 ------------------------\nWHAT: a\nWHY: b\nVERIFY: c\n"
+            self.assertNotEqual(self.run_commit_hook(target, scissors).returncode, 0)
+
+    def git_project(self, directory: str) -> Path:
+        target = self.bootstrap(directory, commit_format="structured")
+        subprocess.run(["git", "init", "-q", str(target)], check=True)
+        for key, value in (("user.name", "t"), ("user.email", "t@t"), ("core.hooksPath", ".githooks")):
+            subprocess.run(["git", "-C", str(target), "config", key, value], check=True)
+        self.git(target, "add", "-A")
+        self.git(target, "commit", "-q", "-m", "init", "-m", "WHAT: a\nWHY: b\nVERIFY: c")
+        return target
+
+    def git(self, target: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(target), *args], text=True, capture_output=True, check=check)
+
+    def test_structured_commit_exemptions_follow_git_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.git_project(directory)
+            fields = "WHAT: a\nWHY: b\nVERIFY: c"
+            self.git(target, "checkout", "-q", "-b", "side")
+            (target / "side.txt").write_text("side\n", encoding="utf-8")
+            self.git(target, "add", "side.txt")
+            self.git(target, "commit", "-q", "-m", "side", "-m", fields)
+            self.git(target, "checkout", "-q", "-")
+            (target / "main.txt").write_text("main\n", encoding="utf-8")
+            self.git(target, "add", "main.txt")
+            self.git(target, "commit", "-q", "-m", "main", "-m", fields)
+            merged = self.git(target, "merge", "--no-ff", "--no-edit", "side", check=False)
+            self.assertEqual(merged.returncode, 0, merged.stderr)
+            self.git(target, "revert", "--no-commit", "HEAD~1")
+            reverted = self.git(target, "commit", "--no-edit", check=False)
+            self.assertEqual(reverted.returncode, 0, reverted.stderr)
+            self.git(target, "revert", "--no-commit", "HEAD")
+            reapplied = self.git(target, "commit", "--no-edit", check=False)
+            self.assertEqual(reapplied.returncode, 0, reapplied.stderr)
+
+    def test_scratch_ignore_rule_survives_clone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.git_project(directory)
+            clone = Path(directory) / "clone"
+            subprocess.run(["git", "clone", "-q", str(target), str(clone)], check=True)
+            draft = clone / ".scratch" / "governance" / "brief.json"
+            draft.parent.mkdir(parents=True, exist_ok=True)
+            draft.write_text("{}", encoding="utf-8")
+            status = self.git(clone, "status", "--porcelain", "--untracked-files=all")
+            self.assertNotIn(".scratch", status.stdout)
+
+    def test_repository_passes_its_own_governance_check(self):
+        checked = self.run_check(ROOT)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
 
     def test_only_real_git_hook_is_generated(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -101,6 +251,12 @@ class GovernanceTests(unittest.TestCase):
             "null text": {"purpose": None},
             "bool text": {"platform": False},
             "non-string list item": {"users": [None]},
+            "multiline text": {"problem": "line one\nline two"},
+            "carriage return": {"purpose": "a\rb"},
+            "unicode line separator": {"users": ["a\u2028b"]},
+            "unknown commit format": {"commit_format": "conventional"},
+            "multiline list item": {"users": ["a\n# Injected heading"]},
+            "blank list item": {"future_constraints": [" "]},
         }
         for name, override in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
@@ -110,6 +266,17 @@ class GovernanceTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("invalid brief", result.stderr)
                 self.assertFalse(target.exists())
+
+    def test_generation_requires_commit_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "seed.json"
+            brief(source)
+            data = json.loads(source.read_text(encoding="utf-8"))
+            del data["commit_format"]
+            result, target = self.run_bootstrap(directory, json.dumps(data))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("commit_format", result.stderr)
+            self.assertFalse(target.exists())
 
     def test_generation_rejects_non_object_brief(self):
         for raw in ("null", "[]", json.dumps("project_name purpose")):
@@ -176,10 +343,10 @@ class GovernanceTests(unittest.TestCase):
     def test_checker_rejects_missing_required_file(self):
         with tempfile.TemporaryDirectory() as directory:
             target = self.bootstrap(directory)
-            (target / "dev_docs/pitfalls.md").unlink()
+            (target / "dev_docs/product/non-goals.md").unlink()
             checked = self.run_check(target)
             self.assertNotEqual(checked.returncode, 0)
-            self.assertIn("missing required file: dev_docs/pitfalls.md", checked.stderr)
+            self.assertIn("missing required file: dev_docs/product/non-goals.md", checked.stderr)
 
     def test_checker_caps_do_not_depend_on_parent_directory_names(self):
         for parent in ("reference", "product"):
@@ -269,10 +436,12 @@ class GovernanceTests(unittest.TestCase):
             for index in range(4):
                 (plans / f"{index}.md").write_text("plan\n", encoding="utf-8")
             (plans / "archive").mkdir()
+            (plans / "done").mkdir()
             checked = self.run_check(target)
             self.assertNotEqual(checked.returncode, 0)
             self.assertIn("active plan count", checked.stderr)
-            self.assertIn("archive", checked.stderr)
+            self.assertIn("forbidden archive directory exists: plans/archive", checked.stderr)
+            self.assertIn("forbidden archive directory exists: plans/done", checked.stderr)
 
     def test_checker_counts_plans_in_subdirectories(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -284,6 +453,131 @@ class GovernanceTests(unittest.TestCase):
             checked = self.run_check(target)
             self.assertNotEqual(checked.returncode, 0)
             self.assertIn("active plan count 4", checked.stderr)
+
+    def test_structured_commit_exempts_conflicted_cherry_pick(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.git_project(directory)
+            shared = target / "shared.txt"
+            self.git(target, "checkout", "-q", "-b", "upstream")
+            shared.write_text("upstream\n", encoding="utf-8")
+            self.git(target, "add", "shared.txt")
+            self.git(target, "commit", "-q", "--no-verify", "-m", "upstream change without fields")
+            self.git(target, "checkout", "-q", "-")
+            shared.write_text("local\n", encoding="utf-8")
+            self.git(target, "add", "shared.txt")
+            self.git(target, "commit", "-q", "-m", "local", "-m", "WHAT: a\nWHY: b\nVERIFY: c")
+            self.assertNotEqual(self.git(target, "cherry-pick", "upstream", check=False).returncode, 0)
+            shared.write_text("resolved\n", encoding="utf-8")
+            self.git(target, "add", "shared.txt")
+            continued = self.git(target, "-c", "core.editor=true", "cherry-pick", "--continue", check=False)
+            self.assertEqual(continued.returncode, 0, continued.stderr)
+
+    def test_config_records_only_caps_and_commit_format(self):
+        for commit_format in ("none", "structured"):
+            with self.subTest(commit_format), tempfile.TemporaryDirectory() as directory:
+                target = self.bootstrap(directory, commit_format=commit_format)
+                config = json.loads((target / ".governance.json").read_text(encoding="utf-8"))
+                self.assertEqual(config, {"version": 1, "caps": CAPS, "commit_format": commit_format})
+
+    def test_checker_requires_scratch_ignore_and_configured_commit_hook(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory, commit_format="structured")
+            (target / ".scratch/.gitignore").unlink()
+            (target / ".githooks/commit-msg").unlink()
+            checked = self.run_check(target)
+            self.assertIn("missing required file: .scratch/.gitignore", checked.stderr)
+            self.assertIn("missing required file: .githooks/commit-msg", checked.stderr)
+
+    def test_checker_rejects_config_without_valid_commit_format(self):
+        for value in (None, "unknown"):
+            with self.subTest(value), tempfile.TemporaryDirectory() as directory:
+                target = self.bootstrap(directory)
+                config_path = target / ".governance.json"
+                config = json.loads(config_path.read_text(encoding="utf-8"))
+                if value is None:
+                    del config["commit_format"]
+                else:
+                    config["commit_format"] = value
+                config_path.write_text(json.dumps(config), encoding="utf-8")
+                checked = self.run_check(target)
+                self.assertNotEqual(checked.returncode, 0)
+                self.assertIn("commit_format", checked.stderr)
+                self.assertNotIn("invalid .governance.json: 'commit_format'", checked.stderr)
+
+    def test_generation_does_not_write_through_dangling_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "project"
+            target.mkdir()
+            outside = Path(directory) / "outside.md"
+            (target / "AGENTS.md").symlink_to(outside)
+            source = Path(directory) / "seed.json"
+            brief(source)
+            result, _ = self.run_bootstrap(directory, source.read_text(encoding="utf-8"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not a regular file", result.stderr)
+            self.assertFalse(outside.exists())
+            self.assertFalse((target / "CLAUDE.md").exists())
+
+    def test_generation_rejects_directory_in_place_of_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "project"
+            (target / "AGENTS.md").mkdir(parents=True)
+            source = Path(directory) / "seed.json"
+            brief(source)
+            result, _ = self.run_bootstrap(directory, source.read_text(encoding="utf-8"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not a regular file", result.stderr)
+            self.assertFalse((target / "CLAUDE.md").exists())
+
+    def test_config_ignores_unknown_cap_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory, caps={**CAPS, "notes": ["x"]})
+            config = json.loads((target / ".governance.json").read_text(encoding="utf-8"))
+            self.assertEqual(config["caps"], CAPS)
+
+    def test_checker_requires_executable_commit_hook(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory, commit_format="structured")
+            (target / ".githooks/commit-msg").chmod(0o644)
+            checked = self.run_check(target)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertIn("not executable: .githooks/commit-msg", checked.stderr)
+
+    def test_checker_requires_scratch_ignore_rules(self):
+        for content in ("", "*\n", "!.gitignore\n"):
+            with self.subTest(content), tempfile.TemporaryDirectory() as directory:
+                target = self.bootstrap(directory)
+                (target / ".scratch/.gitignore").write_text(content, encoding="utf-8")
+                checked = self.run_check(target)
+                self.assertNotEqual(checked.returncode, 0)
+                self.assertIn(".scratch/.gitignore must contain", checked.stderr)
+
+    def test_generation_rejects_blocked_paths_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "project"
+            target.mkdir()
+            (target / "dev_docs").write_text("not a directory\n", encoding="utf-8")
+            source = Path(directory) / "seed.json"
+            brief(source)
+            result, _ = self.run_bootstrap(directory, source.read_text(encoding="utf-8"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("dev_docs", result.stderr)
+            self.assertFalse((target / "AGENTS.md").exists())
+
+    def test_scripts_import_only_the_standard_library(self):
+        allowed = {"__future__", "argparse", "json", "os", "re", "sys", "pathlib", "check_governance"}
+        for script in sorted((ROOT / "scripts").glob("*.py")):
+            tree = ast.parse(script.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    names = [node.module or ""]
+                else:
+                    continue
+                for name in names:
+                    self.assertIn(name.split(".")[0], allowed, f"{script.name} imports {name}")
 
 
 if __name__ == "__main__":
