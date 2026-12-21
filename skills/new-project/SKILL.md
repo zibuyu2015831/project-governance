@@ -1,0 +1,41 @@
+---
+name: new-project
+description: Guide a user through project discovery and, after explicit confirmation, generate a portable documentation governance layer for a new repository.
+---
+
+# New project governance
+
+Use this skill when the user is starting a repository and wants its product intent, constraints, decisions, plans, and documentation workflow made explicit.
+
+## Discovery
+
+Ask one focused question at a time. Resolve, in order:
+
+1. project name and one-sentence purpose;
+2. problem, target users, and the first useful outcome;
+3. explicit non-goals and boundaries;
+4. platform, language, repository host, and existing code;
+5. which rules must be machine-checked and which remain human decisions;
+6. document caps and optional governance modules.
+
+Record answers in a draft JSON brief under the target project's `.scratch/governance/brief.json`. Mark unknowns explicitly; do not convert an inference into a rule.
+
+## Confirmation gate
+
+Before generating any `AGENTS.md` or `dev_docs/` constraint, show the brief and the unresolved decisions. Ask the user to confirm the brief as the source for generation. A draft or a conversational “sounds good” without a clear confirmation is not enough.
+
+## Generation
+
+After confirmation, run:
+
+```bash
+python3 <plugin-root>/scripts/bootstrap_project.py <target> --brief <target>/.scratch/governance/brief.json --confirmed
+```
+
+The generator is intentionally conservative: it creates missing files, never overwrites existing files, and does not create GitHub resources or change git configuration. Report every created path and any skipped path.
+
+## Follow-up
+
+Run the governance check after generation. For a new feature, create a plan in `plans/` and delete it as part of closure. Use `governance-review` before implementation when the change affects a durable rule, privacy, deletion semantics, or an external workflow.
+
+Read `references/brief-schema.md` before writing the JSON brief.
