@@ -6,8 +6,10 @@
 
 | 内容 | 归处 |
 |---|---|
-| 项目定位、问题、用户、非目标 | `product/` |
-| 长期架构约束和隐私边界 | `architecture/` |
+| 项目定位、问题、用户、技术前提 | `product/brief.md` |
+| 已确认的产品机制和第一版范围 | `product/vision.md` |
+| 明确不做的事 | `product/non-goals.md` |
+| 影响当前设计的未来目标 | `product/future-constraints.md` |
 | 不可逆决策及推翻条件 | `decisions.md` |
 | 会再踩且尚未被更强形式拦住的坑 | `pitfalls.md` |
 | 代码导航和阅读入口 | `code-map.md` |
@@ -21,6 +23,16 @@
 - 方案不归档。完成后提取实现与原方案的差异，再在同一个 PR 中删除原方案。
 - 新规则先说明防什么、作用域、合法绕过和是否需要机器执行；确认前只是提案。
 
+## 执行方式
+
+由测试、检查器或门禁执行的规则：
+
+{{machine_checks}}
+
+保留为人工决策、需要用户确认的事项：
+
+{{human_decisions}}
+
 ## 默认上限
 
-这些值由项目根目录的 `.governance.json` 保存，生成时使用默认值，也可以在用户确认后修改。`reference/` 若启用，单独计量。
+这些值由项目根目录的 `.governance.json` 保存，来自生成时确认的 brief；修改需要用户确认。`reference/` 若启用，不计入上限。

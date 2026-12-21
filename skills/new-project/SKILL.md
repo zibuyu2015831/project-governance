@@ -14,9 +14,10 @@ Ask one focused question at a time. Resolve, in order:
 1. project name and one-sentence purpose;
 2. problem, target users, and the first useful outcome;
 3. explicit non-goals and boundaries;
-4. platform, language, repository host, and existing code;
-5. which rules must be machine-checked and which remain human decisions;
-6. document caps and optional governance modules.
+4. known future goals that already constrain the current design (for example multiple providers, offline use, or API compatibility), recorded as constraints rather than a roadmap;
+5. platform, language, repository host, and whether code already exists (existing code shapes what to read first; it is not a brief field);
+6. which rules must be machine-checked and which remain human decisions;
+7. document caps and optional governance modules.
 
 Record answers in a draft JSON brief under the target project's `.scratch/governance/brief.json`. Mark unknowns explicitly; do not convert an inference into a rule.
 
