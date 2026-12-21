@@ -119,6 +119,12 @@ class GovernanceTests(unittest.TestCase):
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertFalse(target.exists())
 
+    def test_placeholders_in_values_are_kept_literally(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory, purpose="see {{non_goals}}")
+            product_brief = (target / "dev_docs/product/brief.md").read_text(encoding="utf-8")
+            self.assertIn("see {{non_goals}}", product_brief)
+
     def test_generation_runs_in_isolated_python_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "seed.json"
@@ -193,6 +199,68 @@ class GovernanceTests(unittest.TestCase):
             checked = self.run_check(target)
             self.assertNotEqual(checked.returncode, 0)
             self.assertIn("entry", checked.stderr)
+
+    def test_checker_reports_unreadable_file_without_crashing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            (target / "dev_docs/diagram.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
+            checked = self.run_check(target)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertNotIn("Traceback", checked.stderr)
+            self.assertIn("not valid UTF-8: dev_docs/diagram.png", checked.stderr)
+
+    def test_checker_reports_non_utf8_entry_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            with (target / "AGENTS.md").open("ab") as handle:
+                handle.write(b"\xff\xfe")
+            checked = self.run_check(target)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertIn("not valid UTF-8: AGENTS.md", checked.stderr)
+
+    def test_checker_reports_unreadable_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            hidden = target / "dev_docs" / "hidden"
+            hidden.mkdir()
+            for index in range(20):
+                (hidden / f"{index}.md").write_text("x\n", encoding="utf-8")
+            secret = target / "dev_docs" / "secret.md"
+            secret.write_text("x\n", encoding="utf-8")
+            hidden.chmod(0)
+            secret.chmod(0)
+            try:
+                checked = self.run_check(target)
+            finally:
+                hidden.chmod(0o755)
+                secret.chmod(0o644)
+            self.assertNotEqual(checked.returncode, 0)
+            self.assertIn("cannot read directory: dev_docs/hidden", checked.stderr)
+            self.assertIn("cannot read: dev_docs/secret.md", checked.stderr)
+            self.assertNotIn("UTF-8: dev_docs/secret.md", checked.stderr)
+
+    def test_checker_allows_symlinked_directory_in_uncapped_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            outside = Path(directory) / "vendor"
+            outside.mkdir()
+            (target / "dev_docs" / "reference").mkdir()
+            (target / "dev_docs" / "reference" / "vendor").symlink_to(outside, target_is_directory=True)
+            checked = self.run_check(target)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_checker_rejects_symlinked_directories(self):
+        for area in ("dev_docs", "plans"):
+            with self.subTest(area=area), tempfile.TemporaryDirectory() as directory:
+                target = self.bootstrap(directory)
+                outside = Path(directory) / "outside"
+                outside.mkdir()
+                for index in range(4):
+                    (outside / f"{index}.md").write_text("x\n" * 500, encoding="utf-8")
+                (target / area / "linked").symlink_to(outside, target_is_directory=True)
+                checked = self.run_check(target)
+                self.assertNotEqual(checked.returncode, 0)
+                self.assertIn(f"symlinked directory: {area}/linked", checked.stderr)
 
     def test_checker_rejects_too_many_plans_and_archive(self):
         with tempfile.TemporaryDirectory() as directory:

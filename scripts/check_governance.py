@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -26,8 +27,18 @@ CAP_KEYS = ("product_lines", "engineering_lines", "file_lines", "constraint_file
 ENTRY_FILES = ("AGENTS.md", "CLAUDE.md")
 
 
-def line_count(path: Path) -> int:
-    return len(path.read_text(encoding="utf-8").splitlines())
+def line_counts(paths: list[Path], root: Path, problems: list[str]) -> dict[Path, int]:
+    counts: dict[Path, int] = {}
+    for path in paths:
+        try:
+            counts[path] = len(path.read_text(encoding="utf-8").splitlines())
+        except UnicodeDecodeError:
+            problems.append(f"not valid UTF-8: {path.relative_to(root)}")
+            counts[path] = 0
+        except OSError as exc:
+            problems.append(f"cannot read: {path.relative_to(root)} ({exc.strerror})")
+            counts[path] = 0
+    return counts
 
 
 def parse_caps(caps: object) -> dict[str, int]:
@@ -59,26 +70,39 @@ def check(root: Path) -> list[str]:
         problems.append(f"invalid .governance.json: {exc}")
         return problems
 
-    entry_lines = sum(line_count(root / name) for name in ENTRY_FILES if (root / name).is_file())
+    dev_docs = root / "dev_docs"
+    plans = root / "plans"
+    reference = dev_docs / "reference"
+    for area in (dev_docs, plans):
+        for path in sorted([area, *area.rglob("*")]):
+            if path == reference or reference in path.parents or not path.is_dir():
+                continue
+            if path.is_symlink():
+                if path != area:
+                    problems.append(f"symlinked directory: {path.relative_to(root)}")
+            elif not os.access(path, os.R_OK | os.X_OK):
+                problems.append(f"cannot read directory: {path.relative_to(root)}")
+
+    entry_files = [root / name for name in ENTRY_FILES if (root / name).is_file()]
+    entry_lines = sum(line_counts(entry_files, root, problems).values())
     if entry_lines > caps["entry_lines"]:
         problems.append(f"default context entry {entry_lines} lines exceeds {caps['entry_lines']}")
 
-    dev_docs = root / "dev_docs"
-    constraint_files = [p for p in dev_docs.rglob("*") if p.is_file() and p.relative_to(dev_docs).parts[0] != "reference"]
+    constraint_files = sorted(p for p in dev_docs.rglob("*") if p.is_file() and p.relative_to(dev_docs).parts[0] != "reference")
     if len(constraint_files) > caps["constraint_files"]:
         problems.append(f"constraint file count {len(constraint_files)} exceeds {caps['constraint_files']}")
     product_files = [p for p in constraint_files if p.relative_to(dev_docs).parts[0] == "product"]
-    product_lines = sum(line_count(p) for p in product_files)
-    engineering_lines = sum(line_count(p) for p in constraint_files if p not in product_files)
+    lines = line_counts(constraint_files, root, problems)
+    product_lines = sum(lines[p] for p in product_files)
+    engineering_lines = sum(lines[p] for p in constraint_files if p not in product_files)
     if product_lines > caps["product_lines"]:
         problems.append(f"product docs {product_lines} lines exceeds {caps['product_lines']}")
     if engineering_lines > caps["engineering_lines"]:
         problems.append(f"engineering docs {engineering_lines} lines exceeds {caps['engineering_lines']}")
     for path in constraint_files:
-        if line_count(path) > caps["file_lines"]:
+        if lines[path] > caps["file_lines"]:
             problems.append(f"file {path.relative_to(root)} exceeds {caps['file_lines']} lines")
 
-    plans = root / "plans"
     active_plans = [p for p in plans.rglob("*.md") if p.name.lower() not in {"readme.md", "template.md"}]
     if len(active_plans) > caps["active_plans"]:
         problems.append(f"active plan count {len(active_plans)} exceeds {caps['active_plans']}")

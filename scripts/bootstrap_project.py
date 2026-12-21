@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -65,9 +66,7 @@ def build_context(brief: dict) -> dict[str, str]:
 
 
 def render(text: str, context: dict[str, str]) -> str:
-    for key, value in context.items():
-        text = text.replace("{{" + key + "}}", value)
-    return text
+    return re.sub(r"\{\{(\w+)\}\}", lambda match: context.get(match.group(1), match.group(0)), text)
 
 
 def write_if_missing(path: Path, content: str, created: list[str], skipped: list[str]) -> bool:
