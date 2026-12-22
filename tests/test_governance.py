@@ -706,6 +706,92 @@ class GovernanceTests(unittest.TestCase):
             self.assertNotIn("  - CLAUDE.md: ", generated.stdout)
             self.assertIn("  - AGENTS.md: ", generated.stdout)
 
+    def generate(self, target: Path, source: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(["python3", str(BOOTSTRAP), str(target), "--brief", str(source), "--confirmed"], text=True, capture_output=True)
+
+    def test_generation_refuses_symlinked_directory_inside_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target, shared = Path(directory) / "project", Path(directory) / "shared"
+            target.mkdir()
+            shared.mkdir()
+            (target / "scripts").symlink_to(shared)
+            source = Path(directory) / "brief.json"
+            brief(source)
+            result = self.generate(target, source)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("symlinked directory", result.stderr)
+            self.assertEqual(list(shared.iterdir()), [])
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["scripts"])
+            (target / "scripts").unlink()
+            (target / "dev_docs").mkdir()
+            (target / "dev_docs/product").symlink_to(shared)
+            result = self.generate(target, source)
+            self.assertIn("symlinked directory", result.stderr)
+            self.assertEqual(list(shared.iterdir()), [])
+
+    def test_generation_reports_blocked_or_unwritable_target_without_traceback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "brief.json"
+            brief(source)
+            (Path(directory) / "file").write_text("x", encoding="utf-8")
+            result = self.generate(Path(directory) / "file" / "sub", source)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("not a directory", result.stderr)
+            target = Path(directory) / "project"
+            (target / "dev_docs").mkdir(parents=True)
+            (target / "dev_docs").chmod(0o555)
+            try:
+                result = self.generate(target, source)
+            finally:
+                (target / "dev_docs").chmod(0o755)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("not writable", result.stderr)
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["dev_docs"])
+            (target / "dev_docs").chmod(0o644)  # not searchable: Python 3.9 raises on lstat below it
+            try:
+                result = self.generate(target, source)
+            finally:
+                (target / "dev_docs").chmod(0o755)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["dev_docs"])
+
+    def test_regeneration_skips_existing_files_in_read_only_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = self.bootstrap(directory)
+            read_only = [target / "dev_docs/product", target / "dev_docs"]
+            for path in read_only:
+                path.chmod(0o555)
+            try:
+                result = self.generate(target, Path(directory) / "brief.json")
+            finally:
+                for path in reversed(read_only):
+                    path.chmod(0o755)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("created:\n  ", result.stdout)
+
+    def repository_decisions(self) -> list[str]:
+        text = (ROOT / "dev_docs/decisions.md").read_text(encoding="utf-8")
+        decisions = text.split("\n## ")[1:]
+        self.assertTrue(decisions, "dev_docs/decisions.md has no decisions to check")
+        self.assertEqual(len(re.findall(r"^#{2,} ", text, re.MULTILINE)), len(decisions), "decisions must be ## headings")
+        return decisions
+
+    def test_repository_decisions_have_every_field(self):
+        fields = ("问题", "决定", "理由", "放弃的替代方案", "影响", "推翻条件", "验证方式")
+        for decision in self.repository_decisions():
+            items = [line[2:].split("：", 1) for line in decision.splitlines() if line.startswith("- ")]
+            self.assertEqual([item[0] for item in items], list(fields), decision.splitlines()[0])
+            self.assertTrue(all(len(item) == 2 and item[1].strip() for item in items), decision.splitlines()[0])
+
+    def test_repository_decisions_cite_existing_tests(self):
+        defined = set(re.findall(r"def (test_\w+)\(", "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "tests").glob("*.py"))))
+        for decision in self.repository_decisions():
+            cited = re.findall(r"`(test_\w+)`", decision)
+            self.assertEqual([name for name in cited if name not in defined], [], decision.splitlines()[0])
+
     def test_repository_hooks_match_generator(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         try:

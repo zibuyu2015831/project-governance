@@ -117,6 +117,12 @@ def write_if_missing(path: Path, content: str, created: list[str], skipped: list
     return True
 
 
+def nearest_existing(path: Path) -> Path:
+    while not (path.is_symlink() or path.exists()):
+        path = path.parent
+    return path
+
+
 def hook_text() -> str:
     return (
         "#!/bin/sh\n"
@@ -151,6 +157,28 @@ def commit_hook_text() -> str:
         "  exit 1\n"
         "fi\n"
     )
+
+
+def preflight(target: Path, outputs: list[tuple[Path, str, bool]]) -> None:
+    # Check every directory the outputs need before writing, so a blocked path cannot leave a partial result.
+    needed = {target, *(parent for path, _, _ in outputs for parent in path.parents if target in parent.parents)}
+    blocked = sorted(str(path) for path in needed if (path.is_symlink() or path.exists()) and not path.is_dir())
+    if blocked:
+        raise SystemExit("cannot generate: not a directory: " + ", ".join(blocked))
+    occupied = [str(path) for path, _, _ in outputs if (path.is_symlink() or path.exists()) and not path.is_file()]
+    if occupied:
+        raise SystemExit("cannot generate: not a regular file: " + ", ".join(occupied))
+    # A symlinked directory would carry generated files outside the target.
+    linked = sorted(str(path) for path in needed if path != target and path.is_symlink())
+    if linked:
+        raise SystemExit("cannot generate: symlinked directory: " + ", ".join(linked))
+    anchors = {nearest_existing(path.parent) for path, _, _ in outputs if not (path.is_symlink() or path.exists())}
+    blocked = sorted(str(path) for path in anchors if not path.is_dir())
+    if blocked:
+        raise SystemExit("cannot generate: not a directory: " + ", ".join(blocked))
+    unwritable = sorted(str(path) for path in anchors if not os.access(path, os.W_OK | os.X_OK))
+    if unwritable:
+        raise SystemExit("cannot generate: not writable: " + ", ".join(unwritable))
 
 
 def main() -> int:
@@ -195,14 +223,10 @@ def main() -> int:
         outputs.append((target / ".githooks" / "commit-msg", commit_hook_text(), True))
     outputs.append((target / ".scratch" / ".gitignore", "*\n!.gitignore\n", False))
 
-    # Check every directory the outputs need before writing, so a blocked path cannot leave a partial result.
-    needed = {target, *(parent for path, _, _ in outputs for parent in path.parents if target in parent.parents)}
-    blocked = sorted(str(path) for path in needed if (path.is_symlink() or path.exists()) and not path.is_dir())
-    if blocked:
-        raise SystemExit("cannot generate: not a directory: " + ", ".join(blocked))
-    occupied = [str(path) for path, _, _ in outputs if (path.is_symlink() or path.exists()) and not path.is_file()]
-    if occupied:
-        raise SystemExit("cannot generate: not a regular file: " + ", ".join(occupied))
+    try:
+        preflight(target, outputs)
+    except OSError as exc:  # e.g. a directory that cannot be searched; Python 3.9 raises here
+        raise SystemExit(f"cannot generate: {exc}") from exc
 
     target.mkdir(parents=True, exist_ok=True)
     created: list[str] = []

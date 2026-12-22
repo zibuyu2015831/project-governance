@@ -33,7 +33,7 @@ After confirmation, run:
 python3 <plugin-root>/scripts/bootstrap_project.py <target> --brief <target>/.scratch/governance/brief.json --confirmed
 ```
 
-The generator is intentionally conservative: it creates missing files, never overwrites existing files, and does not create GitHub resources or change git configuration. On day one it creates only the baseline documents; `future-constraints.md` appears only when the brief lists future constraints, and the other on-demand documents are listed in the routing table of `dev_docs/README.md` and created when their first confirmed entry exists. Report every created path and any skipped path.
+The generator is intentionally conservative: it creates missing files, never overwrites existing files, and does not create GitHub resources or change git configuration. It writes nothing when a file blocks a needed directory, a non-regular file blocks a needed file, an output path passes through a symlinked directory inside the target, or a new file is needed in a directory it cannot write or search. On day one it creates only the baseline documents; `future-constraints.md` appears only when the brief lists future constraints, and the other on-demand documents are listed in the routing table of `dev_docs/README.md` and created when their first confirmed entry exists. Report every created path and any skipped path.
 
 ## Existing repositories
 
